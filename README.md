@@ -1,6 +1,6 @@
 # 🏁 TURBO SMASH! 💥
 
-A racing & battle game for Hank and Perry (ages 5 and 4). Pick two cars — speedsters, muscle cars, or monster trucks — then **RACE** (tap your lane to boost!) or **BATTLE** (tap to SMASH!).
+A racing & battle show for Hank and Perry (ages 5 and 4). Pick two cars — speedsters, muscle cars, or monster trucks — then watch them **RACE** (nitro boosts, overtakes, photo finishes!) or **BATTLE** (spin attacks, mega smashes, explosions!).
 
 ⚡ Legend says GRAVE DIGGER has never lost a battle. ⚡
 

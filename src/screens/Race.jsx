@@ -1,11 +1,54 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { CarSVG, getCar } from '../cars.jsx'
 import { sfx } from '../sound.js'
 
-const BASE_SPEED = 0.055 // progress/sec — a no-tap race takes ~18s
-const BOOST_SPEED = 0.16 // extra while boosting
-const BOOST_MS = 550
-const CATCHUP = 0.025 // rubber-band so it stays close
+// The race is a scripted show, not a skill game: a random "story" is generated
+// with lead changes, nitro surges, and a close finish, then played back.
+function buildStory() {
+  const T = 11 + Math.random() * 3 // seconds from GO to the winner crossing
+  const N = 6 // story segments
+  const winner = Math.random() < 0.5 ? 0 : 1
+  const times = Array.from({ length: N + 1 }, (_, i) => (T * i) / N)
+  const pos = [[0], [0]]
+  let lead = Math.random() < 0.5 ? 0 : 1
+  const events = []
+
+  for (let i = 1; i < N; i++) {
+    const newLead = i === N - 1 ? winner : Math.random() < 0.6 ? 1 - lead : lead
+    const base = (i / N) * 0.92
+    const gap = 0.025 + Math.random() * 0.05
+    pos[newLead].push(Math.min(base + gap / 2, 0.93))
+    pos[1 - newLead].push(Math.max(base - gap / 2, 0.02))
+    const tMid = times[i] - T / N / 2
+    if (newLead !== lead) {
+      events.push({ t: tMid, text: 'OVERTAKE!', boostCar: newLead, sound: 'boost' })
+    } else if (Math.random() < 0.55) {
+      events.push({ t: tMid, text: 'NITRO BOOST!', boostCar: 1 - newLead, sound: 'rev' })
+    }
+    lead = newLead
+  }
+
+  const finalGap = 0.018 + Math.random() * 0.04
+  pos[winner].push(1.04)
+  pos[1 - winner].push(1.04 - finalGap)
+  events.push({ t: T - 2.4, text: 'FINAL STRETCH!', boostCar: winner, sound: 'boost' })
+  if (finalGap < 0.032) {
+    events.push({ t: T - 1.1, text: 'PHOTO FINISH!', boostCar: 1 - winner, sound: 'rev' })
+  }
+  return { T, times, pos, winner, events }
+}
+
+// cosine-eased interpolation between story checkpoints
+function interp(times, pos, t) {
+  const n = times.length
+  if (t <= 0) return pos[0]
+  if (t >= times[n - 1]) return pos[n - 1]
+  let i = 1
+  while (times[i] < t) i++
+  const f = (t - times[i - 1]) / (times[i] - times[i - 1])
+  const s = 0.5 - Math.cos(Math.PI * f) / 2
+  return pos[i - 1] + (pos[i] - pos[i - 1]) * s
+}
 
 function sparkColor() {
   return ['#ffd24a', '#ff9b1a', '#fff', '#36f9f6'][Math.floor(Math.random() * 4)]
@@ -13,19 +56,20 @@ function sparkColor() {
 
 export default function Race({ picks, onWin }) {
   const cars = [getCar(picks[0]), getCar(picks[1])]
-  const [count, setCount] = useState(3) // 3,2,1,0 = GO, -1 = hidden
+  const story = useMemo(buildStory, [])
+  const [count, setCount] = useState(3)
   const [racing, setRacing] = useState(false)
   const [boostingUI, setBoostingUI] = useState([false, false])
+  const [banner, setBanner] = useState(null)
   const [sparks, setSparks] = useState([])
 
-  const progress = useRef([0, 0])
-  const boostUntil = useRef([0, 0])
   const carRefs = [useRef(null), useRef(null)]
   const laneRefs = [useRef(null), useRef(null)]
   const finished = useRef(false)
   const sparkId = useRef(0)
+  const firedEvents = useRef(new Set())
+  const lastSpark = useRef(0)
 
-  // countdown
   useEffect(() => {
     sfx.countdown()
     const timers = [
@@ -37,73 +81,87 @@ export default function Race({ picks, onWin }) {
     return () => timers.forEach(clearTimeout)
   }, [])
 
-  // race loop — positions written straight to the DOM, React stays out of the hot path
   useEffect(() => {
     if (!racing) return
     let raf
-    let last = performance.now()
-    const phase = [Math.random() * 9, Math.random() * 9]
+    const t0 = performance.now()
+    let bannerTimer
 
-    const tick = (now) => {
-      const dt = Math.min((now - last) / 1000, 0.05)
-      last = now
-      const p = progress.current
+    const step = (now) => {
+      const t = (now - t0) / 1000
+      const boosting = [false, false]
 
+      for (const ev of story.events) {
+        const active = t >= ev.t && t < ev.t + 1.3
+        if (active) boosting[ev.boostCar] = true
+        if (t >= ev.t && !firedEvents.current.has(ev)) {
+          firedEvents.current.add(ev)
+          setBanner({ text: ev.text, key: ev.t })
+          sfx[ev.sound]()
+          clearTimeout(bannerTimer)
+          bannerTimer = setTimeout(() => setBanner(null), 1500)
+        }
+      }
+
+      const p = [interp(story.times, story.pos[0], t), interp(story.times, story.pos[1], t)]
       for (let i = 0; i < 2; i++) {
-        const boosting = now < boostUntil.current[i]
-        const behind = p[i] < p[1 - i] - 0.04
-        const wobble = Math.sin(now / 700 + phase[i]) * 0.012
-        const speed = BASE_SPEED + wobble + (boosting ? BOOST_SPEED : 0) + (behind ? CATCHUP : 0)
-        p[i] = Math.min(p[i] + speed * dt, 1)
-
         const lane = laneRefs[i].current
         const el = carRefs[i].current
         if (lane && el) {
           const travel = lane.clientWidth * 0.96 - el.clientWidth - 12
-          el.style.transform = `translateX(${p[i] * travel}px)`
+          el.style.transform = `translateX(${Math.min(p[i], 1.04) * travel}px)`
         }
       }
 
-      setBoostingUI((prev) => {
-        const next = [now < boostUntil.current[0], now < boostUntil.current[1]]
-        return next[0] === prev[0] && next[1] === prev[1] ? prev : next
-      })
-
-      if (!finished.current && (p[0] >= 1 || p[1] >= 1)) {
-        finished.current = true
-        const winnerIdx = p[0] >= 1 ? 0 : 1
-        sfx.fanfare()
-        setTimeout(() => onWin(cars[winnerIdx]), 900)
-        return
+      // spark trail behind whichever car is surging
+      if (now - lastSpark.current > 110 && (boosting[0] || boosting[1])) {
+        lastSpark.current = now
+        const bursts = []
+        for (let i = 0; i < 2; i++) {
+          if (!boosting[i]) continue
+          const lane = laneRefs[i].current
+          const el = carRefs[i].current
+          if (!lane || !el) continue
+          const rect = el.getBoundingClientRect()
+          const laneRect = lane.getBoundingClientRect()
+          for (let k = 0; k < 3; k++) {
+            bursts.push({
+              id: sparkId.current++,
+              lane: i,
+              x: rect.left - laneRect.left + rect.width * 0.12,
+              y: rect.top - laneRect.top + rect.height * 0.78,
+              dx: -40 - Math.random() * 90,
+              dy: (Math.random() - 0.5) * 80,
+              color: sparkColor(),
+            })
+          }
+        }
+        if (bursts.length) setSparks((s) => [...s.slice(-50), ...bursts])
       }
-      raf = requestAnimationFrame(tick)
+
+      setBoostingUI((prev) =>
+        prev[0] === boosting[0] && prev[1] === boosting[1] ? prev : boosting
+      )
+
+      if (!finished.current && p[story.winner] >= 1) {
+        finished.current = true
+        sfx.fanfare()
+        setTimeout(() => onWin(cars[story.winner]), 1100)
+      }
+    }
+
+    const tick = (now) => {
+      step(now)
+      if (!finished.current) raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+    // rAF pauses when the page is hidden — this keeps the show advancing
+    // (and finishing) even if the tab is backgrounded mid-race.
+    const fallback = setInterval(() => {
+      if (!finished.current) step(performance.now())
+    }, 400)
+    return () => { cancelAnimationFrame(raf); clearInterval(fallback); clearTimeout(bannerTimer) }
   }, [racing]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const boost = (i) => (e) => {
-    if (!racing || finished.current) return
-    boostUntil.current[i] = performance.now() + BOOST_MS
-    sfx.boost()
-    // spark burst where the car is
-    const lane = laneRefs[i].current
-    const el = carRefs[i].current
-    if (!lane || !el) return
-    const rect = el.getBoundingClientRect()
-    const laneRect = lane.getBoundingClientRect()
-    const x = rect.left - laneRect.left + rect.width * 0.15
-    const y = rect.top - laneRect.top + rect.height * 0.75
-    const burst = Array.from({ length: 8 }, () => ({
-      id: sparkId.current++,
-      lane: i,
-      x, y,
-      dx: -30 - Math.random() * 80,
-      dy: (Math.random() - 0.5) * 70,
-      color: sparkColor(),
-    }))
-    setSparks((s) => [...s.slice(-40), ...burst])
-  }
 
   return (
     <div className="screen race-screen">
@@ -111,14 +169,8 @@ export default function Race({ picks, onWin }) {
       <div className="skyline" />
       <div className="lanes">
         {cars.map((car, i) => (
-          <div
-            key={i}
-            ref={laneRefs[i]}
-            className={`lane ${racing ? 'racing' : ''}`}
-            onPointerDown={boost(i)}
-          >
+          <div key={i} ref={laneRefs[i]} className={`lane ${racing ? 'racing' : ''}`}>
             <div className="lane-label">P{i + 1} · {car.name}</div>
-            {racing && !finished.current && <div className="tap-hint">TAP! TAP! TAP! ⚡</div>}
             <div className="road-dashes" />
             <div className="finish-line" />
             <div ref={carRefs[i]} className="racer">
@@ -140,6 +192,9 @@ export default function Race({ picks, onWin }) {
           </div>
         ))}
       </div>
+      {banner && (
+        <div key={banner.key} className="event-banner">{banner.text}</div>
+      )}
       {count >= 0 && (
         <div key={count} className={`countdown ${count === 0 ? 'go' : ''}`}>
           {count === 0 ? 'GO!' : count}

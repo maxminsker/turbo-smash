@@ -4,11 +4,11 @@ Decisions made autonomously while building Turbo Smash.
 
 1. **Vite + React instead of Next.js.** The brief said "Next.js or your choice" and "deploy to a free github link." A static Vite build deploys to GitHub Pages with zero server config; Next.js static export works too but adds config for no benefit here. `base: './'` makes the build path-relative so it works at any Pages URL.
 
-2. **All vehicles are original SVG art, no Hot Wheels/Monster Jam assets.** Real Hot Wheels and Grave Digger artwork is trademarked, so every car is drawn in code as an original cartoon design. "GRAVE DIGGER" is styled as a black monster truck with green flames and purple rims to capture the vibe.
+2. **All vehicles are original SVG art, no Hot Wheels/Monster Jam assets.** Real Hot Wheels and Grave Digger artwork is trademarked, so every car is drawn in code as an original design. "GRAVE DIGGER" is styled as a black monster truck with green flames and purple rims to capture the vibe. After Max's feedback, the art was redone from flat cartoon outlines to a shaded console-racer look: gradient paint with specular highlights, tinted glass canopies, metallic rims with accent rings, ground shadows, and neon underglow.
 
 3. **Grave Digger always wins battles via a "BLOCKED!" mechanic.** Instead of silently rigging the result, Grave Digger can take damage down to 1 star but blocks any finishing blow with a green shield spark effect. It feels mighty rather than broken, and Grave Digger always wins, as required. Races are fair (boost-tap driven) — the always-wins rule was only requested for battles.
 
-4. **Gameplay is tap-mashing, not steering.** The players are 4 and 5; both modes are driven by mashing one big button/area per player (tap your lane to boost; tap your SMASH button to attack). No reading required beyond GO — everything important is icons, colors, and motion.
+4. **Both modes are auto-playing shows, not skill games** (changed by Max's feedback — one computer can't take two kids tapping at once). Races play back a randomly generated "story" with lead changes, nitro surges, OVERTAKE!/PHOTO FINISH! banners, and a close finish. Battles direct themselves with random attack types (ram, spin attack, flying MEGA SMASH for monster trucks) plus dodges. The kids pick the cars and watch the drama.
 
 5. **Sound is synthesized with WebAudio.** No audio files to license or load; engine revs, boosts, explosions, and a victory fanfare are generated in code. A mute button is in the corner for parents' sanity.
 
